@@ -1,0 +1,120 @@
+name: Release Kindle dictionaries
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-dictionaries
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Compare upstream and local releases
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REPO: tomoshi-app/tomoshi-dict-data
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from datetime import date
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          def latest_release(repo, *, local=False):
+              headers = {"Accept": "application/vnd.github+json"}
+              if local:
+                  headers["Authorization"] = f"Bearer {os.environ['GH_TOKEN']}"
+              url = f"{os.environ['GITHUB_API_URL']}/repos/{repo}/releases/latest"
+              try:
+                  with urlopen(Request(url, headers=headers), timeout=30) as response:
+                      return json.load(response)
+              except HTTPError as exc:
+                  if local and exc.code == 404:
+                      return {}
+                  raise
+
+          def release_date(value):
+              match = re.search(r"(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])", value or "")
+              if match:
+                  try:
+                      return date.fromisoformat(match[0])
+                  except ValueError:
+                      pass
+              return None
+
+          upstream = latest_release(os.environ["UPSTREAM_REPO"])
+          day = release_date(upstream["tag_name"]) or release_date(upstream.get("name"))
+          if day is None:
+              raise SystemExit(f"No valid dictionary date in upstream release {upstream['tag_name']!r}.")
+
+          release_tag = day.strftime("%Y%d%m")
+          local_tag = latest_release(os.environ["GITHUB_REPOSITORY"], local=True).get("tag_name")
+          if local_tag in (release_tag, day.isoformat(), f"v{day.isoformat()}"):
+              print(f"Latest Kindle release {local_tag} already matches upstream.")
+              raise SystemExit(0)
+
+          asset = next((item for item in upstream["assets"] if item["name"] == "tomoshi-dict-open.db.zst"), None)
+          if asset is None:
+              raise SystemExit("Upstream release is missing tomoshi-dict-open.db.zst.")
+
+          print(f"Building Kindle dictionaries for {day} as {release_tag}.")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"release_tag={release_tag}", file=output)
+              print(f"upstream_url={upstream['html_url']}", file=output)
+              print(f"asset_url={asset['browser_download_url']}", file=output)
+              print(f"asset_digest={asset['digest'].removeprefix('sha256:')}", file=output)
+          PY
+
+      - uses: actions/checkout@v6
+        if: steps.check.outputs.release_tag != ''
+        with:
+          persist-credentials: false
+
+      - name: Build every supported language
+        if: steps.check.outputs.release_tag != ''
+        env:
+          ASSET_URL: ${{ steps.check.outputs.asset_url }}
+          ASSET_DIGEST: ${{ steps.check.outputs.asset_digest }}
+          KINDLING_VERSION: v0.46.3
+          KINDLING_SHA256: '410fd1c123d63950274257a947754d080426952152bcfb3a1b09df2d37b65530'
+        run: |
+          archive="$RUNNER_TEMP/tomoshi-dict-open.db.zst"
+          database="$RUNNER_TEMP/tomoshi-dict-open.db"
+          compiler="$RUNNER_TEMP/kindling-cli"
+
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" "$ASSET_URL"
+          printf '%s  %s\n' "$ASSET_DIGEST" "$archive" | sha256sum --check
+          zstd --decompress "$archive" -o "$database"
+
+          curl --fail --silent --show-error --location --retry 3 --output "$compiler" \
+            "https://github.com/open-greek/kindling/releases/download/$KINDLING_VERSION/kindling-cli-linux"
+          printf '%s  %s\n' "$KINDLING_SHA256" "$compiler" | sha256sum --check
+          chmod +x "$compiler"
+
+          language_list=$(python3 -c 'from convert import LANGUAGES; print(" ".join(LANGUAGES))')
+          read -r -a languages <<< "$language_list"
+          for language in "${languages[@]}"; do
+            python3 convert.py "$database" "$language" --compiler "$compiler" \
+              --output "dist/tomoshi-kindle.ja-$language.mobi"
+          done
+
+      - name: Publish GitHub release
+        if: steps.check.outputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.check.outputs.release_tag }}
+          UPSTREAM_URL: ${{ steps.check.outputs.upstream_url }}
+        run: |
+          gh release create "$RELEASE_TAG" dist/*.mobi --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --latest --title "Tomoshi Kindle dictionaries $RELEASE_TAG" \
+            --notes "Built from the [Tomoshi dictionary data release]($UPSTREAM_URL)."

@@ -1,0 +1,6 @@
+[project]
+name = "tomoshi-kindle"
+version = "0.1.0"
+description = "Convert Tomoshi SQLite data into a Kindle MOBI dictionary"
+requires-python = ">=3.11"
+dependencies = []
