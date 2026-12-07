@@ -2,7 +2,7 @@ name: Release Kindle dictionaries
 
 on:
   schedule:
-    - cron: '23 */6 * * *'
+    - cron: "23 */6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Compare upstream and local releases
         id: check
@@ -86,7 +86,7 @@ jobs:
           ASSET_URL: ${{ steps.check.outputs.asset_url }}
           ASSET_DIGEST: ${{ steps.check.outputs.asset_digest }}
           KINDLING_VERSION: v0.46.3
-          KINDLING_SHA256: '410fd1c123d63950274257a947754d080426952152bcfb3a1b09df2d37b65530'
+          KINDLING_SHA256: "410fd1c123d63950274257a947754d080426952152bcfb3a1b09df2d37b65530"
         run: |
           archive="$RUNNER_TEMP/tomoshi-dict-open.db.zst"
           database="$RUNNER_TEMP/tomoshi-dict-open.db"
