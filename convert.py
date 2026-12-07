@@ -236,9 +236,9 @@ def write_manuscript(
         raise ValueError(f"the database has no {language.name} definitions")
 
     title = (
-        f"Japanese–{language.name} Dictionary"
+        f"Tomoshi Japanese–{language.name} Dictionary"
         if language.tag != "ja"
-        else "Japanese Dictionary"
+        else "Tomoshi Japanese Dictionary"
     )
     notice = f"""
 <h1>{escape(title)}</h1>
